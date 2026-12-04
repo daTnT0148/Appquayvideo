@@ -13,6 +13,7 @@
 <link rel="icon" href="icon-192.png">
 <script src="https://unpkg.com/@zxing/library@0.20.0"></script>
 <script src="https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@fix-webm-duration/fix@1.0.6/dist/fix-webm-duration.umd.min.js"></script>
 <style>
 :root{--bg:#0a0a0a;--card:#161616;--card2:#1e1e1e;--border:#2a2a2a;--text:#fff;--text-dim:#888;--amber:#f5b942;--red:#ef4444;--indigo:#6366f1;--green:#22c55e;--mono:'SFMono-Regular',Consolas,'Courier New',monospace;--sans:-apple-system,BlinkMacSystemFont,sans-serif;}
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent;margin:0;padding:0;}
@@ -1009,11 +1010,48 @@ function enterDoneState(trackingCode) {
   document.getElementById("doneOverlay").classList.remove("hidden");
 }
 
-function onRecorderStopped(){
+// Fix metadata WebM: thêm Duration + Cues để video tua được, không bị 0 giây
+async function fixWebmMetadata(blob, durationMs) {
+  try {
+    const fixer =
+      typeof fixWebmDuration === "function" ? fixWebmDuration
+      : (typeof fixWebmDuration === "object" && fixWebmDuration && typeof fixWebmDuration.fixWebmDuration === "function") ? fixWebmDuration.fixWebmDuration
+      : (typeof FixWebmDuration === "object" && FixWebmDuration && typeof FixWebmDuration.fixWebmDuration === "function") ? FixWebmDuration.fixWebmDuration
+      : null;
+    if (!fixer) {
+      console.warn("[FixWebM] Thư viện chưa load, dùng blob gốc.");
+      return blob;
+    }
+    if (!(blob.type || "").includes("webm")) {
+      return blob;
+    }
+    if (!(durationMs > 0)) {
+      return blob;
+    }
+    const fixed = await fixer(blob, durationMs, { logger: false });
+    console.log("[FixWebM] OK — duration:", durationMs, "ms, size:", fixed.size);
+    return fixed;
+  } catch (e) {
+    console.warn("[FixWebM] Thất bại, dùng blob gốc:", e);
+    return blob;
+  }
+}
+
+async function onRecorderStopped(){
   if(drawRafId){cancelAnimationFrame(drawRafId); drawRafId=null;}
-  recordedBlob=new Blob(recordedChunks,{type:mediaRecorder.mimeType||"video/webm"});
-  pendingUploadTrackingCode=currentTrackingCode;
+
+  // Tính thời lượng thực tế đã quay (ms)
+  const durationMs = recordStartTs ? (Date.now() - recordStartTs) : 0;
+
+  // Tạo blob gốc
+  let rawBlob = new Blob(recordedChunks, {type: mediaRecorder.mimeType || "video/webm"});
+
+  // FIX METADATA: thêm Duration + Cues để tua được, không bị 0 giây
+  recordedBlob = await fixWebmMetadata(rawBlob, durationMs);
+
+  pendingUploadTrackingCode = currentTrackingCode;
   document.getElementById("recChip").classList.remove("show");
+
   // Hiển thị màn hình "Xong" — người dùng bấm nút để tiếp tục
   enterDoneState(pendingUploadTrackingCode);
   // Upload chạy ngầm
@@ -1369,6 +1407,6 @@ async function uploadVideoToDrive(blob, trackingCodeValue) {
 
 
 </script>
-<div style="text-align:center;font-size:11px;color:var(--text-dim);padding:10px 0;">Phi&#234;n b&#7843;n: <span id="app-version">v04082026-1</span></div>
+<div style="text-align:center;font-size:11px;color:var(--text-dim);padding:10px 0;">Phi&#234;n b&#7843;n: <span id="app-version">v05122026-1</span></div>
 </body>
 </html>

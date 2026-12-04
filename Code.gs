@@ -331,6 +331,92 @@ function handleDeleteVideo(trackingCode) {
 }
 
 // ============================================================
+// 7. Xóa tự động video quá hạn (chạy qua Trigger hàng ngày)
+// ============================================================
+/**
+ * autoDeleteOldVideos:
+ *   Quét toàn bộ sheet, xóa mọi video có uploadDate quá AUTO_DELETE_DAYS ngày.
+ *   Gọi hàm này từ Time-driven Trigger (hàng ngày) để video tự động dọn dẹp.
+ *
+ * Cách cài Trigger:
+ *   1. Mở Apps Script → menu Chỉnh sửa (Edit) → Trình kích hoạt của dự án (Project triggers)
+ *   2. Thêm trigger mới:
+ *        Chọn hàm: autoDeleteOldVideos
+ *        Nguồn sự kiện: Theo thời gian (Time-driven)
+ *        Loại: Bộ hẹn giờ theo ngày (Day timer)
+ *        Thời điểm: 0h – 1h (nửa đêm)
+ *   3. Lưu lại.
+ */
+const AUTO_DELETE_DAYS = 20; // Số ngày giữ video trước khi tự xóa
+
+function cleanupOldVideos() {
+  try {
+    var sheet  = getSheet();
+    var values = sheet.getDataRange().getValues();
+    var now    = new Date();
+    var cutoff = new Date(now.getTime() - AUTO_DELETE_DAYS * 24 * 60 * 60 * 1000);
+
+    var deletedCount = 0;
+    // Duyệt từ dưới lên để việc xóa dòng không làm lệch chỉ số
+    for (var i = values.length - 1; i >= 1; i--) {
+      var parsed = parseRow(values[i]);
+      if (!parsed.trackingCode) continue;
+
+      var uploadDate = parsed.uploadDate ? new Date(parsed.uploadDate) : null;
+      if (!uploadDate || isNaN(uploadDate.getTime())) continue;
+
+      if (uploadDate < cutoff) {
+        // Xóa file trên Drive
+        var match = parsed.driveUrl ? parsed.driveUrl.match(/\/d\/([a-zA-Z0-9_-]{20,})/) : null;
+        if (match && match[1]) {
+          try {
+            var file = DriveApp.getFileById(match[1]);
+            if (!file.isTrashed()) {
+              file.setTrashed(true);
+              console.log("[AutoDelete] Đã xóa file Drive: " + parsed.fileName + " (" + parsed.trackingCode + ")");
+            }
+          } catch(e) {
+            console.warn("[AutoDelete] Không xóa được file Drive (" + match[1] + "): " + e);
+          }
+        }
+        // Xóa dòng trong sheet
+        sheet.deleteRow(i + 1);
+        deletedCount++;
+      }
+    }
+
+    console.log("[AutoDelete] Hoàn tất. Đã xóa " + deletedCount + " video quá " + AUTO_DELETE_DAYS + " ngày (trước " + cutoff.toISOString() + ").");
+    return deletedCount;
+  } catch(err) {
+    console.error("[AutoDelete] Lỗi: " + err.toString());
+    throw err;
+  }
+}
+
+/**
+ * createDailyTrigger:
+ *   Tạo Time-driven Trigger chạy autoDeleteOldVideos mỗi ngày lúc nửa đêm.
+ *   Chỉ cần chạy hàm này 1 lần duy nhất từ Apps Script Editor.
+ *   Sau đó Trigger sẽ tự động kích hoạt mỗi ngày mà không cần thao tác gì thêm.
+ */
+function createDailyTrigger() {
+  // Xóa trigger cũ (nếu có) để tránh trùng lặp
+  var triggers = ScriptApp.getProjectTriggers();
+  for (var i = 0; i < triggers.length; i++) {
+    if (triggers[i].getHandlerFunction() === "cleanupOldVideos") {
+      ScriptApp.deleteTrigger(triggers[i]);
+    }
+  }
+  // Tạo trigger mới: chạy mỗi ngày lúc 0h–1h (múi giờ của dự án)
+  ScriptApp.newTrigger("cleanupOldVideos")
+    .timeBased()
+    .everyDays(1)
+    .atHour(0)
+    .create();
+  console.log("[Trigger] Đã tạo trigger chạy autoDeleteOldVideos mỗi ngày lúc 0h.");
+}
+
+// ============================================================
 // Helper
 // ============================================================
 function getSheet() { 
